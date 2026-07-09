@@ -912,7 +912,7 @@ window.GLOSSARY = [
    完全オフライン動作。外部通信なし。データは端末内(localStorage)のみ。
    ================================================================ */
 "use strict";
-const APP_VERSION = "1.5.2 (2026-07-09版)"; // 1.5.2: みんなの共有をカレンダー表示化(日付タップで詳細)。1.5.1: カレンダーのセル切れ修正。1.5.0: 共有機能(第1弾)=共有設定・進捗ビュー(読み取り)Web版のみ。1.4.0: 「中止」状態・独自記録・期日超過件数の修正
+const APP_VERSION = "1.5.3 (2026-07-09版)"; // 1.5.3: 共有カレンダーの色を事業所別に変更(凡例つき)・更新をネット最新優先(no-store)化。1.5.2: 共有をカレンダー表示化。1.5.1: カレンダーのセル切れ修正。1.5.0: 共有機能(第1弾)読み取りWeb版のみ。1.4.0: 「中止」状態・独自記録・期日超過件数の修正
 // 共有機能はWeb版(https)のみ。オフライン版(file:)は従来どおり完全オフライン・外部通信なし。
 const SHARE_ENABLED = (typeof location !== "undefined" && location.protocol === "https:");
 const SHARE_CFG_KEY = "hatakenavi-share-cfg"; // 共有窓口のURL・合言葉(この端末のみ)
@@ -1614,7 +1614,12 @@ function calendarHTML(ym, events, moveFn){
     if(dn < 1 || dn > daysInMonth){ cells += `<div class="day out"></div>`; continue; }
     const dstr = `${y}-${String(m).padStart(2,"0")}-${String(dn).padStart(2,"0")}`;
     const evs = events[dstr] || [];
-    const shown = evs.slice(0,3).map(e => `<span class="ev ${e.type==="harvest"?"harv":e.type==="fert"?"fert":e.type==="water"?"water":e.type==="custom"?"custom":""}">${e.label}</span>`).join("");
+    const shown = evs.slice(0,3).map(e => {
+      const cls = e.type==="harvest"?"harv":e.type==="fert"?"fert":e.type==="water"?"water":e.type==="custom"?"custom":"";
+      // 事業所色(e.color)が指定されていれば種別色より優先(共有カレンダー)。色は内部の固定パレットのみ。
+      const sty = e.color ? ` style="background:${e.color};color:#2a2a2a"` : "";
+      return `<span class="ev ${e.color?"":cls}"${sty}>${e.label}</span>`;
+    }).join("");
     const more = evs.length > 3 ? `<span class="ev more">他${evs.length-3}件</span>` : "";
     cells += `<div class="day ${dstr===t?"today":""}" onclick="calDayClick('${dstr}')"><span class="n">${dn}</span>${shown}${more}</div>`;
   }
@@ -1748,6 +1753,32 @@ function shareGuessType(work){
   if(/種|播|植|定植/.test(w)) return "plant";
   return "care";
 }
+/* 事業所別の色(パステル・黒文字が読める濃さ)。頭2桁の事業所番号ごとに割り当て。 */
+const OFFICE_COLORS = {
+  "00":"#C9CDD2", "01":"#F5C6C6", "02":"#F6DEA8", "03":"#DCE9AE", "04":"#B7E3C4",
+  "05":"#AEE0D6", "06":"#B7D4F2", "07":"#C7C2ED", "08":"#E6C2E2", "09":"#F5C2D4",
+  "10":"#F1CDB0", "11":"#DBD3C2"
+};
+const OFFICE_FALLBACK = "#DDE1E6";
+/* レコードから事業所番号(2桁)を取り出す。作物番号→職員番号→利用者番号の順で探す。 */
+function officeOfRec(r){
+  let m = String(r[SHEET_COL.key]||"").match(/^(\d{2})/);   // 06：a2 → 06
+  if(m) return m[1];
+  m = String(r[SHEET_COL.staff]||"").match(/^A(\d{2})/);    // A06001 → 06
+  if(m) return m[1];
+  m = String(r[SHEET_COL.user]||"").match(/^U(\d{2})/);     // U06012 → 06
+  if(m) return m[1];
+  return "";
+}
+/* 事業所番号 → 表示名(職員マスタの各事業所の責任者A**001の役職名を流用) */
+function officeLabels(staff){
+  const m = {};
+  (staff||[]).forEach(s => {
+    const mm = String(s["職員番号"]||"").match(/^A(\d{2})(\d{3})$/);
+    if(mm && mm[2] === "001") m[mm[1]] = s["表示名（役職名）"] || s["表示名"] || ("事業所"+mm[1]);
+  });
+  return m;
+}
 /* 共有レコード → カレンダー用イベント表(予定日ごと) */
 function shareEvents(recs){
   const ev = {};
@@ -1756,7 +1787,9 @@ function shareEvents(recs){
     const st = r[SHEET_COL.state] || "";
     const nm = r[SHEET_COL.name] || r[SHEET_COL.key] || "";
     const label = (st==="済"?"✓":st==="中止"?"✕":"") + nm + (r[SHEET_COL.work] ? "・"+r[SHEET_COL.work] : "");
-    (ev[d] = ev[d] || []).push({type:shareGuessType(r[SHEET_COL.work]), label, rec:r, state:st});
+    const office = officeOfRec(r);
+    (ev[d] = ev[d] || []).push({type:shareGuessType(r[SHEET_COL.work]), label, rec:r, state:st,
+      office, color:OFFICE_COLORS[office] || OFFICE_FALLBACK});
   });
   return ev;
 }
@@ -1812,9 +1845,14 @@ function renderShare(){
     const sm = staffMap(d.res.staff);
     const recs = d.res.records || [];
     const events = shareEvents(recs);
+    const olab = officeLabels(d.res.staff);
+    const offices = Array.from(new Set(recs.map(officeOfRec).filter(Boolean))).sort();
+    const legend = offices.map(o =>
+      `<span style="display:inline-block;padding:1px .5em;margin:0 .3em .25em 0;border-radius:4px;background:${OFFICE_COLORS[o]||OFFICE_FALLBACK};color:#2a2a2a;font-size:.78rem">${esc(o)} ${esc(olab[o]||"")}</span>`
+    ).join("");
     body = recs.length ? `
-      <p class="lead" style="margin:.2em 0 .6em">全 ${recs.length} 件の予定・進捗です。日付をタップすると下に詳細が出ます。<br>
-      色: <span class="ev" style="padding:0 .5em">手入れ・植付</span> <span class="ev fert" style="padding:0 .5em">追肥</span> <span class="ev water" style="padding:0 .5em">水やり</span> <span class="ev harv" style="padding:0 .5em">収穫</span>(✓=済 ✕=中止)</p>
+      <p class="lead" style="margin:.2em 0 .4em">全 ${recs.length} 件。日付をタップすると下に詳細が出ます。<b>色は事業所別</b>(✓=済 ✕=中止)。</p>
+      <div style="margin-bottom:.5em">${legend}</div>
       ${calendarHTML(shareCalCursor, events, "shareCalMove")}
       ${shareCalSelected ? shareDayDetail(shareCalSelected, events, sm) : ""}`
       : `<div class="card empty">まだ共有された記録がありません。</div>`;
