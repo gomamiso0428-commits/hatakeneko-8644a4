@@ -912,7 +912,7 @@ window.GLOSSARY = [
    完全オフライン動作。外部通信なし。データは端末内(localStorage)のみ。
    ================================================================ */
 "use strict";
-const APP_VERSION = "1.5.3 (2026-07-09版)"; // 1.5.3: 共有カレンダーの色を事業所別に変更(凡例つき)・更新をネット最新優先(no-store)化。1.5.2: 共有をカレンダー表示化。1.5.1: カレンダーのセル切れ修正。1.5.0: 共有機能(第1弾)読み取りWeb版のみ。1.4.0: 「中止」状態・独自記録・期日超過件数の修正
+const APP_VERSION = "1.6.0 (2026-07-09版)"; // 1.6.0: 共有機能(第2弾)=双方向。作物ごとに作物番号(場所)・担当者番号を設定し、未/済/中止の切替や「予定を共有に送信」でシートへ書込。共有設定に職員番号(入力者)追加。1.5.3: 共有色を事業所別。1.5.x: 共有カレンダー化・セル切れ修正・読み取り。1.4.0: 「中止」状態ほか
 // 共有機能はWeb版(https)のみ。オフライン版(file:)は従来どおり完全オフライン・外部通信なし。
 const SHARE_ENABLED = (typeof location !== "undefined" && location.protocol === "https:");
 const SHARE_CFG_KEY = "hatakenavi-share-cfg"; // 共有窓口のURL・合言葉(この端末のみ)
@@ -1219,6 +1219,12 @@ function renderRegister(prefill){
       <div class="field"><label for="rg-area">植付面積(㎡)</label>
         <input id="rg-area" type="number" min="0.1" step="0.1" value="${prefill.area || 2}">
         <div class="hint">1坪≒3.3㎡、標準プランター1個≒0.15㎡、畳1枚≒1.6㎡</div></div>
+      ${SHARE_ENABLED ? `
+      <div class="field"><label for="rg-key">作物番号(場所)〈みんなの共有に出す場合・任意〉</label>
+        <input id="rg-key" value="${esc(prefill.shareKey||"")}" placeholder="例 06：a2">
+        <div class="hint">事業所2桁：区画。入力すると「みんなの共有」に載ります。空欄なら共有しません</div></div>
+      <div class="field"><label for="rg-user">担当者番号(利用者)〈任意〉</label>
+        <input id="rg-user" placeholder="例 U06012"></div>` : ""}
       <button class="btn" onclick="doRegister()">登録する</button>
       <button class="btn ghost" style="margin-left:.5em" onclick="nav('home')">もどる</button>
     </div>`;
@@ -1232,7 +1238,13 @@ function doRegister(){
   if(!(area > 0)){ alert("植付面積を入力してください"); return; }
   const name = $("#rg-name").value.trim() || crop.name;
   const pid = "p" + Math.random().toString(36).slice(2,9) + Date.now().toString(36);
-  state.plants.push({pid, cropId, name, plantDate:date, area, status:"growing", done:{}});
+  const plant = {pid, cropId, name, plantDate:date, area, status:"growing", done:{}};
+  if(SHARE_ENABLED){
+    const k = ($("#rg-key") ? $("#rg-key").value || "" : "").trim();
+    const u = ($("#rg-user") ? $("#rg-user").value || "" : "").trim();
+    if(k) plant.share = {key:k, user:u};
+  }
+  state.plants.push(plant);
   saveState(state);
   nav("detail", pid);
 }
@@ -1403,6 +1415,18 @@ function renderDetail(pid){
       <div style="font-size:.7rem;color:#8b978e">●=作業予定(緑=完了時期通過、オレンジ縁=収穫)。数字は植付からの日数。</div>
     </div>
     ${overdue.length ? `<div class="notice">⏰ 期日を過ぎた未実施の作業(オレンジの「未」)が${overdue.length}件あります。実施済みのものは「未」を押して「済」に、未実施のものは早めに実施してください。</div>` : ""}
+    ${SHARE_ENABLED ? `<div class="card" style="border:1.5px solid var(--sprout)">
+      <h3>🤝 みんなの共有</h3>
+      ${p.share && p.share.key
+        ? `<div style="font-size:.9rem">共有中：<b>${esc(p.share.key)}</b>${p.share.user?` / 担当 ${esc(p.share.user)}`:""}</div>
+           <div style="margin-top:.5em">
+             <button class="btn small" onclick="shareAllTasks('${p.pid}')">📤 予定を共有に送信</button>
+             <button class="btn small ghost" style="margin-left:.4em" onclick="setPlantShare('${p.pid}')">共有情報を変更</button>
+           </div>
+           <div class="hint" style="font-size:.75rem;margin-top:.3em">作業の「未／済／中止」を切り替えると、その作業は自動で共有にも反映されます。</div>`
+        : `<div style="font-size:.9rem;color:#66756a">この作物はまだ共有していません。作物番号(場所)を設定すると「みんなの共有」に載ります。</div>
+           <button class="btn small" style="margin-top:.4em" onclick="setPlantShare('${p.pid}')">この作物を共有する</button>`}
+    </div>` : ""}
     <div class="card">
       <h3>✅ 作業リスト <span style="font-size:.75rem;color:#66756a;font-weight:400">(ボタンをタップするたび 未 → 済 → 中止 → 未 と切り替わります)</span></h3>
       ${[...sch.map(it => ({kind:"sch", date:it.date, it})),
@@ -1469,6 +1493,7 @@ function toggleDone(pid, key){
   const y = window.scrollY; // ボタンを押した位置を保ったまま画面を更新する
   nav(current.view, current.param);
   window.scrollTo(0, y);
+  if(SHARE_ENABLED && p.share && p.share.key) postTaskShare(p, key); // 共有中なら自動反映
 }
 /* 独自の取り組み(予定表にない作業)の実績記録 */
 function addCustom(pid){
@@ -1700,20 +1725,99 @@ function shareCfg(){ try { return JSON.parse(localStorage.getItem(SHARE_CFG_KEY)
 function saveShareCfgFromForm(){
   const url = ($("#sh-url").value || "").trim();
   const token = ($("#sh-token").value || "").trim();
+  const staff = ($("#sh-staff") ? $("#sh-staff").value || "" : "").trim();
   if(!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(url)){
     alert("ウェブアプリのURLが正しくないようです。「…/exec」で終わるアドレスを貼り付けてください。"); return;
   }
   if(!token){ alert("合言葉を入力してください。"); return; }
-  try { localStorage.setItem(SHARE_CFG_KEY, JSON.stringify({url, token})); }
+  if(staff && !/^A\d{5}$/.test(staff)){ alert("職員番号は A＋5桁(例 A06001)で入力してください。空欄でも保存できます。"); return; }
+  try { localStorage.setItem(SHARE_CFG_KEY, JSON.stringify({url, token, staff})); }
   catch(e){ alert("この端末に設定を保存できませんでした。"); return; }
+  shareShowForm = false;
   shareData = {loading:false, error:null, res:null};
   nav("share");
 }
 function clearShareCfg(){
-  if(!confirm("この端末の共有設定(URL・合言葉)を消しますか?")) return;
+  if(!confirm("この端末の共有設定(URL・合言葉・職員番号)を消しますか?")) return;
   localStorage.removeItem(SHARE_CFG_KEY);
+  shareShowForm = false;
   shareData = {loading:false, error:null, res:null};
   nav("share");
+}
+let shareShowForm = false;
+function shareEditCfg(){ shareShowForm = true; renderShare(); }
+function shareCancelForm(){ shareShowForm = false; renderShare(); }
+/* 画面下部の一時トースト(送信状況など) */
+function toast(msg){
+  let t = document.getElementById("app-toast");
+  if(!t){
+    t = document.createElement("div"); t.id = "app-toast";
+    t.style.cssText = "position:fixed;left:50%;bottom:72px;transform:translateX(-50%);background:#2E3B33;color:#fff;padding:.55em .95em;border-radius:9px;font-size:.85rem;z-index:9998;opacity:0;transition:opacity .2s;max-width:90%;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.25)";
+    document.body.appendChild(t);
+  }
+  t.textContent = msg; t.style.opacity = "1";
+  clearTimeout(t._h); t._h = setTimeout(() => { t.style.opacity = "0"; }, 2600);
+}
+/* 共有シートへ1件送信(POST)。CORSプリフライト回避のため text/plain で送る(Apps Script対策)。 */
+async function sharePost(record){
+  const cfg = shareCfg();
+  if(!cfg.url || !cfg.token) return {ok:false, error:"共有設定が未設定です"};
+  try {
+    const res = await fetch(cfg.url, {
+      method:"POST",
+      headers:{"Content-Type":"text/plain;charset=utf-8"},
+      body: JSON.stringify({token:cfg.token, record})
+    });
+    return await res.json();
+  } catch(e){ return {ok:false, error:"通信できませんでした"}; }
+}
+/* 作物pの1作業itを、シートの列名に合わせたレコードに変換 */
+function shareRecordOf(p, it){
+  const crop = cropById(p.cropId);
+  const cfg = shareCfg();
+  const st = actState(p, it.key);
+  return {
+    "作物番号（キー）": (p.share && p.share.key) || "",
+    "作物名": p.name || (crop ? crop.name : ""),
+    "担当者番号（利用者）": (p.share && p.share.user) || "",
+    "入力者・管理者（職員）": cfg.staff || "",
+    "作業内容": it.label,
+    "予定日": it.date,
+    "状態": st==="done" ? "済" : st==="skip" ? "中止" : "未"
+  };
+}
+async function postTaskShare(p, key){
+  if(!(SHARE_ENABLED && p && p.share && p.share.key)) return;
+  const crop = cropById(p.cropId); if(!crop) return;
+  const it = buildSchedule(crop, p.plantDate, p.area).find(x => x.key === key);
+  if(!it) return;
+  toast("共有に送信中…");
+  const r = await sharePost(shareRecordOf(p, it));
+  toast(r && r.ok ? "共有に反映しました" : "共有への送信に失敗(あとでもう一度)");
+}
+async function shareAllTasks(pid){
+  const p = state.plants.find(x => x.pid === pid); if(!p) return;
+  if(!(p.share && p.share.key)){ alert("先に「共有情報」で作物番号を設定してください。"); return; }
+  const crop = cropById(p.cropId); if(!crop) return;
+  const sch = buildSchedule(crop, p.plantDate, p.area);
+  let ok = 0;
+  for(let i=0;i<sch.length;i++){
+    toast(`共有に送信中… (${i+1}/${sch.length})`);
+    const r = await sharePost(shareRecordOf(p, sch[i]));
+    if(r && r.ok) ok++;
+  }
+  toast(`共有に送信しました: ${ok}/${sch.length}件`);
+}
+function setPlantShare(pid){
+  const p = state.plants.find(x => x.pid === pid); if(!p) return;
+  const key = prompt("作物番号(場所)を入力してください。\n例: 06：a2 (事業所2桁：区画。細分は - 、プランターは末尾P)", (p.share && p.share.key) || "");
+  if(key === null) return;
+  const user = prompt("担当者番号(利用者)を入力してください。\n例: U06012 (無ければ空欄でOK)", (p.share && p.share.user) || "");
+  if(user === null) return;
+  p.share = {key:(key||"").trim(), user:(user||"").trim()};
+  saveState();
+  renderDetail(pid);
+  if(p.share.key) toast("共有情報を設定しました。「予定を共有に送信」で反映できます。");
 }
 let shareData = {loading:false, error:null, res:null};
 async function shareLoad(){
@@ -1821,19 +1925,22 @@ function renderShare(){
     return;
   }
   const cfg = shareCfg();
-  if(!cfg.url){
+  if(!cfg.url || shareShowForm){
     box.innerHTML = `
-      <button class="back" onclick="nav('home')">← ホームへ</button>
-      <h2 class="page">みんなの共有 — 初回設定</h2>
-      <div class="sec-note">🔒 URLと合言葉は<b>この端末の中だけ</b>に保存されます(共有シートには送られません)。扱うのは番号のみで、個人情報は扱いません。</div>
+      <button class="back" onclick="${cfg.url ? "shareCancelForm()" : "nav('home')"}">← もどる</button>
+      <h2 class="page">みんなの共有 — 設定</h2>
+      <div class="sec-note">🔒 URL・合言葉・職員番号は<b>この端末の中だけ</b>に保存されます(共有シートには送られません)。扱うのは番号のみで、個人情報は扱いません。</div>
       <div class="card">
         <div class="field"><label for="sh-url">ウェブアプリURL</label>
-          <input id="sh-url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec">
+          <input id="sh-url" inputmode="url" value="${esc(cfg.url||"")}" placeholder="https://script.google.com/macros/s/…/exec">
           <div class="hint">担当者から配布されたURL(…/exec で終わるもの)を貼り付け</div></div>
         <div class="field"><label for="sh-token">合言葉</label>
-          <input id="sh-token" placeholder="配布された合言葉"></div>
+          <input id="sh-token" value="${esc(cfg.token||"")}" placeholder="配布された合言葉"></div>
+        <div class="field"><label for="sh-staff">あなたの職員番号(入力者)</label>
+          <input id="sh-staff" value="${esc(cfg.staff||"")}" placeholder="例 A06001">
+          <div class="hint">この端末で登録・更新した予定の「入力者」になります(A＋5桁)。空欄でも可</div></div>
         <button class="btn" onclick="saveShareCfgFromForm()">保存して接続</button>
-        <button class="btn ghost" style="margin-left:.5em" onclick="nav('home')">もどる</button>
+        ${cfg.url ? `<button class="btn danger" style="margin-left:.5em" onclick="clearShareCfg()">設定を消す</button>` : ""}
       </div>`;
     return;
   }
@@ -1862,7 +1969,7 @@ function renderShare(){
     <h2 class="page">みんなの共有 <span style="font-size:.7rem;color:#66756a;font-weight:400">全員の計画・進捗(番号表示)</span></h2>
     <div style="margin-bottom:.6em">
       <button class="btn" onclick="shareLoad()">🔄 最新を取得</button>
-      <button class="btn ghost small" style="margin-left:.4em" onclick="clearShareCfg()">共有設定を変更</button>
+      <button class="btn ghost small" style="margin-left:.4em" onclick="shareEditCfg()">共有設定を変更</button>
     </div>
     ${body}`;
   if(!d.loading && !d.res && !d.error) shareLoad(); // 初回入場時に自動取得
