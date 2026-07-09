@@ -150,6 +150,12 @@ button{font-family:inherit}
 .todo-item.overdue .dt{color:var(--danger);font-weight:700}
 .todo-item.done{opacity:.55}
 .todo-item.done .dt::after{content:" ✓実行済み";color:var(--leaf);font-weight:700}
+.todo-item.skip{opacity:.6}
+.todo-item.skip .dt::after{content:" ─中止(実施せず)";color:#6E7B72;font-weight:700}
+.btn.gray{background:#6E7B72;color:#fff}
+.action-row.skip{opacity:.65}
+.action-row.skip .lbl{text-decoration:line-through;text-decoration-style:dotted;color:#6E7B72}
+.action-row.custom .when{color:#7A6C99}
 .empty{color:#8b978e;font-size:.9rem;padding:.5em 0}
 /* ---------- 育成中・進捗 ---------- */
 .progress-wrap{margin:.8em 0 .4em}
@@ -196,6 +202,7 @@ button{font-family:inherit}
 .cal .ev.harv{background:var(--harvest-pale);color:#9A5A12}
 .cal .ev.fert{background:var(--soil-pale);color:var(--soil)}
 .cal .ev.water{background:#E1EBF2;color:var(--water)}
+.cal .ev.custom{background:#ECE7F3;color:#5B4B73}
 .cal .ev.more{background:none;color:#8b978e}
 .cal-detail{margin-top:.8em}
 /* ---------- Q&A ---------- */
@@ -903,7 +910,7 @@ window.GLOSSARY = [
    完全オフライン動作。外部通信なし。データは端末内(localStorage)のみ。
    ================================================================ */
 "use strict";
-const APP_VERSION = "1.3.3 (2026-07-09版)"; // 1.3.3: オンライン時は常に最新版を表示するよう更新方式を改善
+const APP_VERSION = "1.4.0 (2026-07-09版)"; // 1.4.0: 「中止」状態を追加(未→済→中止の3状態)・独自の取り組みの実績記録・期日超過件数の修正
 const KASEI_YEN_PER_KG = 260; // 追肥用化成肥料の参考単価(円/kg)
 const ENV_DEFS = [
   ["kosetsu","高設栽培","🧺"],
@@ -1143,27 +1150,27 @@ function renderHome(){
   activePlants().forEach(p => {
     const crop = cropById(p.cropId); if(!crop) return;
     buildSchedule(crop, p.plantDate, p.area).forEach(it => {
-      const done = !!(p.done && p.done[it.key]);
+      const st = actState(p, it.key);
       const dd = diffDays(t, it.date);
-      if(done && dd < 0) return; // 済かつ予定日が過去のものだけ一覧から外す
-      if(dd >= -14 && dd <= 7) tasks.push({p, crop, it, dd, done});
+      if(st !== "todo" && dd < 0) return; // 済・中止で予定日が過去のものだけ一覧から外す
+      if(dd >= -14 && dd <= 7) tasks.push({p, crop, it, dd, st});
     });
   });
   tasks.sort((a,b) => a.dd - b.dd);
-  const taskHTML = tasks.length ? tasks.slice(0,12).map(({p,crop,it,dd,done}) => `
-    <div class="todo-item ${!done && dd<0 ? "overdue" : ""} ${done ? "done" : ""}">
+  const taskHTML = tasks.length ? tasks.slice(0,12).map(({p,crop,it,dd,st}) => `
+    <div class="todo-item ${st==="todo" && dd<0 ? "overdue" : ""} ${st==="done" ? "done" : st==="skip" ? "skip" : ""}">
       <span class="ic">${TYPE_ICON[it.type]||"🌿"}</span>
       <div style="flex:1">
         <div class="dt">${dd===0?"今日":dd<0?fmtJ(it.date,true)+"("+(-dd)+"日超過)":dd===1?"明日":fmtJ(it.date,true)}・${crop.icon}${esc(p.name)}</div>
         <div>${esc(it.label)}</div>
       </div>
-      <button class="btn small ${done ? "" : dd<0 ? "orange" : "ghost"}" onclick="toggleDone('${p.pid}','${it.key}')" title="${done ? "タップで未実行に戻す" : "タップで実行済みにする"}">${done ? "済" : "未"}</button>
+      ${actButton(p.pid, it.key, st, dd<0)}
     </div>`).join("")
     : `<div class="empty">直近2週間の作業はありません。${activePlants().length===0?"「育成作物登録」から始めましょう。":""}</div>`;
   $("#view-home").innerHTML = `
     ${window.HERO_IMG ? `<div class="hero"><img src="${window.HERO_IMG}" alt="寄り添って眠る2匹のネコの水彩画"><div class="cap">🐾 今日もいっしょに、のんびり畑仕事</div></div>` : ""}
     <div class="todo-board">
-      <h3>📋 今日の畑仕事 <span style="font-size:.75rem;color:#66756a;font-weight:400">(超過分〜1週間先まで。「済」は予定日を過ぎるまで表示されます)</span></h3>
+      <h3>📋 今日の畑仕事 <span style="font-size:.75rem;color:#66756a;font-weight:400">(超過分〜1週間先まで。「済」「中止」は予定日を過ぎるまで表示されます)</span></h3>
       ${taskHTML}
     </div>
     <div class="menu-grid">
@@ -1362,7 +1369,8 @@ function renderDetail(pid){
   const sch = buildSchedule(crop, p.plantDate, p.area);
   const harvestDate = addDays(p.plantDate, crop.days);
   const next = sch.find(it => !(p.done && p.done[it.key]) && diffDays(t, it.date) >= 0);
-  const overdue = sch.filter(it => !(p.done && p.done[it.key]) && diffDays(t, it.date) < 0 && it.d >= 0 && diffDays(t,it.date) >= -14);
+  // 期日超過=未実施かつ予定日が過去の全件(リストのオレンジ「未」と必ず一致させる)
+  const overdue = sch.filter(it => !(p.done && p.done[it.key]) && diffDays(t, it.date) < 0);
   const marks = crop.actions.filter(a => a.d >= 0).map(a => ({pos: Math.min(100, a.d/crop.days*100), t:a.type, d:a.d, label:a.label}));
   $("#view-detail").innerHTML = `
     <button class="back" onclick="nav('growing')">← 育成中一覧へ</button>
@@ -1386,18 +1394,39 @@ function renderDetail(pid){
       </div>
       <div style="font-size:.7rem;color:#8b978e">●=作業予定(緑=完了時期通過、オレンジ縁=収穫)。数字は植付からの日数。</div>
     </div>
-    ${overdue.length ? `<div class="notice">⏰ 期日を過ぎた作業が${overdue.length}件あります。下のリストから「済」を押すか、今日実施してください。</div>` : ""}
+    ${overdue.length ? `<div class="notice">⏰ 期日を過ぎた未実施の作業(オレンジの「未」)が${overdue.length}件あります。実施済みのものは「未」を押して「済」に、未実施のものは早めに実施してください。</div>` : ""}
     <div class="card">
-      <h3>✅ 作業リスト(「未」を押すと「済」に。押し間違えたら「済」を押せば戻ります)</h3>
-      ${sch.map(it => {
-        const done = p.done && p.done[it.key];
+      <h3>✅ 作業リスト <span style="font-size:.75rem;color:#66756a;font-weight:400">(ボタンをタップするたび 未 → 済 → 中止 → 未 と切り替わります)</span></h3>
+      ${[...sch.map(it => ({kind:"sch", date:it.date, it})),
+         ...(p.custom||[]).map(c => ({kind:"custom", date:c.date, c}))]
+        .sort((a,b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
+        .map(row => {
+        if(row.kind === "custom"){
+          return `<div class="action-row custom">
+            <span class="when">${fmtJ(row.date,true)}<br><span style="font-size:.85em">実績記録</span></span>
+            <span>📝</span>
+            <div class="lbl">${esc(row.c.label)}<br><span class="note" style="background:#ECE7F3;color:#5B4B73">独自の取り組み</span></div>
+            <button class="btn small danger" onclick="delCustom('${p.pid}','${row.c.id}')">削除</button>
+          </div>`;
+        }
+        const it = row.it;
+        const st = actState(p, it.key);
         const past = diffDays(t, it.date) < 0;
-        return `<div class="action-row ${done ? "done" : ""}">
+        return `<div class="action-row ${st==="done" ? "done" : st==="skip" ? "skip" : ""}">
           <span class="when">${fmtJ(it.date,true)}<br><span style="font-size:.85em">${it.d===0?"植付日":it.d>0?it.d+"日目":"植付前"}</span></span>
           <span>${TYPE_ICON[it.type]}</span>
           <div class="lbl">${esc(it.label)}${it.type==="fert" && it.fertQty ? `<br><span class="note">🟤 化成肥料 ${Math.round(it.fertQty*p.area)}g(${it.fertQty}g/㎡×${p.area}㎡)。おすすめ製品は下記参照</span>` : ""}</div>
-          <button class="btn small ${done ? "" : past ? "orange" : "ghost"}" onclick="toggleDone('${p.pid}','${it.key}')" title="${done ? "タップで未実行に戻す" : "タップで実行済みにする"}">${done ? "済" : "未"}</button>
+          ${actButton(p.pid, it.key, st, past)}
         </div>`;}).join("")}
+      <div style="margin-top:.8em;padding-top:.7em;border-top:2px solid var(--line)">
+        <b style="color:var(--leaf-dark)">📝 独自の取り組みを記録</b>
+        <div class="hint" style="font-size:.78rem;color:#66756a">予定表にない作業を実績として残せます(例: 木酢液を散布、支柱を補強、防鳥ネット設置)</div>
+        <div class="two-col" style="margin-top:.4em">
+          <div class="field"><label for="cu-date">実施日</label><input id="cu-date" type="date" value="${today()}"></div>
+          <div class="field"><label for="cu-label">内容</label><input id="cu-label" maxlength="60" placeholder="例: 木酢液を散布した"></div>
+        </div>
+        <button class="btn small" onclick="addCustom('${p.pid}')">記録する</button>
+      </div>
     </div>
     <div class="card"><h3>🛒 この作物のおすすめ資材</h3>${productTable(crop)}
       <table class="tbl" style="margin-top:.6em"><tr><th style="width:9em">適した土壌</th><td>pH ${esc(crop.soil.ph)} — ${esc(crop.soil.note)}</td></tr>
@@ -1408,13 +1437,51 @@ function renderDetail(pid){
       <button class="btn danger" style="margin-left:.5em" onclick="delPlant('${p.pid}')">登録を削除</button>
     </div>`;
 }
+/* 作業の状態: 未(記録なし) → 済(true) → 中止("skip") → 未 の3状態をタップで循環 */
+function actState(p, key){
+  const v = p.done && p.done[key];
+  return v === true ? "done" : v === "skip" ? "skip" : "todo";
+}
+function actButton(pid, key, st, isPast){
+  const label = st === "done" ? "済" : st === "skip" ? "中止" : "未";
+  const cls = st === "done" ? "" : st === "skip" ? "gray" : isPast ? "orange" : "ghost";
+  const tip = st === "done" ? "タップで「中止」に(もう1回で「未」に戻る)"
+            : st === "skip" ? "タップで「未」に戻す"
+            : "タップで「済」に(あえて実施しない場合は2回タップで「中止」)";
+  return `<button class="btn small ${cls}" onclick="toggleDone('${pid}','${key}')" title="${tip}">${label}</button>`;
+}
 function toggleDone(pid, key){
   const p = state.plants.find(x => x.pid === pid); if(!p) return;
   p.done = p.done || {};
-  if(p.done[key]) delete p.done[key]; else p.done[key] = true;
+  const cur = p.done[key];
+  if(cur === true) p.done[key] = "skip";       // 済 → 中止
+  else if(cur === "skip") delete p.done[key];  // 中止 → 未
+  else p.done[key] = true;                     // 未 → 済
   saveState();
   const y = window.scrollY; // ボタンを押した位置を保ったまま画面を更新する
   nav(current.view, current.param);
+  window.scrollTo(0, y);
+}
+/* 独自の取り組み(予定表にない作業)の実績記録 */
+function addCustom(pid){
+  const p = state.plants.find(x => x.pid === pid); if(!p) return;
+  const date = $("#cu-date").value, label = $("#cu-label").value.trim();
+  if(!date || !label){ alert("実施日と内容を入力してください"); return; }
+  p.custom = p.custom || [];
+  p.custom.push({id:"c" + Math.random().toString(36).slice(2,8) + Date.now().toString(36), date, label});
+  saveState();
+  const y = window.scrollY;
+  renderDetail(pid);
+  window.scrollTo(0, y);
+}
+function delCustom(pid, id){
+  const p = state.plants.find(x => x.pid === pid); if(!p || !p.custom) return;
+  const c = p.custom.find(x => x.id === id); if(!c) return;
+  if(!confirm(`実績記録「${c.label}」を削除しますか?`)) return;
+  p.custom = p.custom.filter(x => x.id !== id);
+  saveState();
+  const y = window.scrollY;
+  renderDetail(pid);
   window.scrollTo(0, y);
 }
 function finishPlant(pid){
@@ -1539,7 +1606,7 @@ function calendarHTML(ym, events, moveFn){
     if(dn < 1 || dn > daysInMonth){ cells += `<div class="day out"></div>`; continue; }
     const dstr = `${y}-${String(m).padStart(2,"0")}-${String(dn).padStart(2,"0")}`;
     const evs = events[dstr] || [];
-    const shown = evs.slice(0,3).map(e => `<span class="ev ${e.type==="harvest"?"harv":e.type==="fert"?"fert":e.type==="water"?"water":""}">${e.label}</span>`).join("");
+    const shown = evs.slice(0,3).map(e => `<span class="ev ${e.type==="harvest"?"harv":e.type==="fert"?"fert":e.type==="water"?"water":e.type==="custom"?"custom":""}">${e.label}</span>`).join("");
     const more = evs.length > 3 ? `<span class="ev more">他${evs.length-3}件</span>` : "";
     cells += `<div class="day ${dstr===t?"today":""}" onclick="calDayClick('${dstr}')"><span class="n">${dn}</span>${shown}${more}</div>`;
   }
@@ -1557,7 +1624,13 @@ function collectEvents(){
   activePlants().forEach(p => {
     const crop = cropById(p.cropId); if(!crop) return;
     buildSchedule(crop, p.plantDate, p.area).forEach(it => {
-      (events[it.date] = events[it.date] || []).push({type:it.type, label:crop.icon + it.label, plant:p, full:`${crop.icon}${p.name}: ${it.label}`, done:!!(p.done && p.done[it.key]), key:it.key});
+      const st = actState(p, it.key);
+      (events[it.date] = events[it.date] || []).push({type:it.type, label:crop.icon + it.label, plant:p,
+        full:`${crop.icon}${p.name}: ${it.label}${st==="skip" ? "(中止)" : ""}`, done:st !== "todo", key:it.key});
+    });
+    (p.custom || []).forEach(c => {
+      (events[c.date] = events[c.date] || []).push({type:"custom", label:"📝" + c.label, plant:p,
+        full:`📝${p.name}: ${c.label}(独自の取り組み)`, done:false, key:null});
     });
   });
   return events;
