@@ -912,7 +912,7 @@ window.GLOSSARY = [
    完全オフライン動作。外部通信なし。データは端末内(localStorage)のみ。
    ================================================================ */
 "use strict";
-const APP_VERSION = "1.6.2 (2026-07-09版)"; // 1.6.2: 「自分の全作物を送信」一括送信を追加(途中導入向け)。1.6.1: まとめ送信で高速化(要Apps Script更新)。1.6.0: 共有(第2弾)双方向。1.5.x: 共有カレンダー/事業所別色/読み取り。1.4.0: 「中止」ほか
+const APP_VERSION = "1.6.3 (2026-07-09版)"; // 1.6.3: みんなの共有のボタン配置をスマホで折り返し・余白確保(flex)。1.6.2: 全作物の一括送信。1.6.1: まとめ送信で高速化(要Apps Script更新)。1.6.0: 共有(第2弾)双方向。1.5.x: 共有カレンダー/事業所別色/読み取り。1.4.0: 「中止」ほか
 // 共有機能はWeb版(https)のみ。オフライン版(file:)は従来どおり完全オフライン・外部通信なし。
 const SHARE_ENABLED = (typeof location !== "undefined" && location.protocol === "https:");
 const SHARE_CFG_KEY = "hatakenavi-share-cfg"; // 共有窓口のURL・合言葉(この端末のみ)
@@ -1990,12 +1990,12 @@ function renderShare(){
   box.innerHTML = `
     <button class="back" onclick="nav('home')">← ホームへ</button>
     <h2 class="page">みんなの共有 <span style="font-size:.7rem;color:#66756a;font-weight:400">全員の計画・進捗(番号表示)</span></h2>
-    <div style="margin-bottom:.6em">
-      <button class="btn" onclick="shareLoad()">🔄 最新を取得</button>
-      <button class="btn small" style="margin-left:.4em" onclick="shareAllPlants()">📤 自分の全作物を送信</button>
-      <button class="btn ghost small" style="margin-left:.4em" onclick="shareEditCfg()">共有設定を変更</button>
+    <div style="display:flex;flex-wrap:wrap;gap:.5em;margin:.2em 0 .7em">
+      <button class="btn small" onclick="shareLoad()">🔄 最新を取得</button>
+      <button class="btn small" onclick="shareAllPlants()">📤 全作物を送信</button>
+      <button class="btn ghost small" onclick="shareEditCfg()">共有設定を変更</button>
     </div>
-    <div class="hint" style="font-size:.75rem;color:#66756a;margin:-.3em 0 .5em">「自分の全作物を送信」＝この端末で登録済みの共有作物(作物番号あり)を、まとめてシートへ反映します。途中導入の初回登録に便利です。</div>
+    <div class="hint" style="font-size:.75rem;color:#66756a;margin:0 0 .6em">「全作物を送信」＝この端末で登録済みの共有作物(作物番号あり)を、まとめてシートへ反映します。途中導入の初回登録に便利です。</div>
     ${body}`;
   if(!d.loading && !d.res && !d.error) shareLoad(); // 初回入場時に自動取得
 }
