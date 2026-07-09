@@ -148,6 +148,8 @@ button{font-family:inherit}
 .todo-item .ic{font-size:1.3rem;line-height:1.3}
 .todo-item .dt{font-size:.75rem;color:#66756a}
 .todo-item.overdue .dt{color:var(--danger);font-weight:700}
+.todo-item.done{opacity:.55}
+.todo-item.done .dt::after{content:" ✓実行済み";color:var(--leaf);font-weight:700}
 .empty{color:#8b978e;font-size:.9rem;padding:.5em 0}
 /* ---------- 育成中・進捗 ---------- */
 .progress-wrap{margin:.8em 0 .4em}
@@ -901,7 +903,7 @@ window.GLOSSARY = [
    完全オフライン動作。外部通信なし。データは端末内(localStorage)のみ。
    ================================================================ */
 "use strict";
-const APP_VERSION = "1.3.0 (2026-07-09版)"; // 1.3.0: Web公開版(PWA・ホーム画面アイコン対応)。1.2.0: データファイル自動保存
+const APP_VERSION = "1.3.1 (2026-07-09版)"; // 1.3.1: 作業ボタンを未/済表記に変更・済は予定日まで一覧に残す仕様に
 const KASEI_YEN_PER_KG = 260; // 追肥用化成肥料の参考単価(円/kg)
 const ENV_DEFS = [
   ["kosetsu","高設栽培","🧺"],
@@ -1141,26 +1143,27 @@ function renderHome(){
   activePlants().forEach(p => {
     const crop = cropById(p.cropId); if(!crop) return;
     buildSchedule(crop, p.plantDate, p.area).forEach(it => {
-      if(p.done && p.done[it.key]) return;
+      const done = !!(p.done && p.done[it.key]);
       const dd = diffDays(t, it.date);
-      if(dd >= -14 && dd <= 7) tasks.push({p, crop, it, dd});
+      if(done && dd < 0) return; // 済かつ予定日が過去のものだけ一覧から外す
+      if(dd >= -14 && dd <= 7) tasks.push({p, crop, it, dd, done});
     });
   });
   tasks.sort((a,b) => a.dd - b.dd);
-  const taskHTML = tasks.length ? tasks.slice(0,12).map(({p,crop,it,dd}) => `
-    <div class="todo-item ${dd<0?"overdue":""}">
+  const taskHTML = tasks.length ? tasks.slice(0,12).map(({p,crop,it,dd,done}) => `
+    <div class="todo-item ${!done && dd<0 ? "overdue" : ""} ${done ? "done" : ""}">
       <span class="ic">${TYPE_ICON[it.type]||"🌿"}</span>
       <div style="flex:1">
         <div class="dt">${dd===0?"今日":dd<0?fmtJ(it.date,true)+"("+(-dd)+"日超過)":dd===1?"明日":fmtJ(it.date,true)}・${crop.icon}${esc(p.name)}</div>
         <div>${esc(it.label)}</div>
       </div>
-      <button class="btn small ghost" onclick="markDone('${p.pid}','${it.key}')">済</button>
+      <button class="btn small ${done ? "" : dd<0 ? "orange" : "ghost"}" onclick="toggleDone('${p.pid}','${it.key}')" title="${done ? "タップで未実行に戻す" : "タップで実行済みにする"}">${done ? "済" : "未"}</button>
     </div>`).join("")
     : `<div class="empty">直近2週間の作業はありません。${activePlants().length===0?"「育成作物登録」から始めましょう。":""}</div>`;
   $("#view-home").innerHTML = `
     ${window.HERO_IMG ? `<div class="hero"><img src="${window.HERO_IMG}" alt="寄り添って眠る2匹のネコの水彩画"><div class="cap">🐾 今日もいっしょに、のんびり畑仕事</div></div>` : ""}
     <div class="todo-board">
-      <h3>📋 今日の畑仕事 <span style="font-size:.75rem;color:#66756a;font-weight:400">(超過分〜1週間先まで)</span></h3>
+      <h3>📋 今日の畑仕事 <span style="font-size:.75rem;color:#66756a;font-weight:400">(超過分〜1週間先まで。「済」は予定日を過ぎるまで表示されます)</span></h3>
       ${taskHTML}
     </div>
     <div class="menu-grid">
@@ -1178,11 +1181,6 @@ function renderHome(){
       🔒 このアプリは完全オフラインで動作し、外部への通信は一切行いません。データはこの端末の中にだけ保存されます。
       <button class="btn small ghost" style="margin-left:.5em" onclick="nav('data')">データ管理</button>
     </div>`;
-}
-function markDone(pid, key){
-  const p = state.plants.find(x => x.pid === pid); if(!p) return;
-  p.done = p.done || {}; p.done[key] = true; saveState(state);
-  nav(current.view, current.param);
 }
 
 /* ---------- 育成作物登録 ---------- */
@@ -1390,7 +1388,7 @@ function renderDetail(pid){
     </div>
     ${overdue.length ? `<div class="notice">⏰ 期日を過ぎた作業が${overdue.length}件あります。下のリストから「済」を押すか、今日実施してください。</div>` : ""}
     <div class="card">
-      <h3>✅ 作業リスト(タップで完了記録)</h3>
+      <h3>✅ 作業リスト(「未」を押すと「済」に。押し間違えたら「済」を押せば戻ります)</h3>
       ${sch.map(it => {
         const done = p.done && p.done[it.key];
         const past = diffDays(t, it.date) < 0;
@@ -1398,7 +1396,7 @@ function renderDetail(pid){
           <span class="when">${fmtJ(it.date,true)}<br><span style="font-size:.85em">${it.d===0?"植付日":it.d>0?it.d+"日目":"植付前"}</span></span>
           <span>${TYPE_ICON[it.type]}</span>
           <div class="lbl">${esc(it.label)}${it.type==="fert" && it.fertQty ? `<br><span class="note">🟤 化成肥料 ${Math.round(it.fertQty*p.area)}g(${it.fertQty}g/㎡×${p.area}㎡)。おすすめ製品は下記参照</span>` : ""}</div>
-          <button class="btn small ${done ? "ghost" : past ? "orange" : "ghost"}" onclick="toggleDone('${p.pid}','${it.key}')">${done ? "戻す" : "済"}</button>
+          <button class="btn small ${done ? "" : past ? "orange" : "ghost"}" onclick="toggleDone('${p.pid}','${it.key}')" title="${done ? "タップで未実行に戻す" : "タップで実行済みにする"}">${done ? "済" : "未"}</button>
         </div>`;}).join("")}
     </div>
     <div class="card"><h3>🛒 この作物のおすすめ資材</h3>${productTable(crop)}
@@ -1414,7 +1412,8 @@ function toggleDone(pid, key){
   const p = state.plants.find(x => x.pid === pid); if(!p) return;
   p.done = p.done || {};
   if(p.done[key]) delete p.done[key]; else p.done[key] = true;
-  saveState(state); renderDetail(pid);
+  saveState();
+  nav(current.view, current.param); // 今いる画面(ホーム/詳細)をそのまま更新
 }
 function finishPlant(pid){
   const p = state.plants.find(x => x.pid === pid); if(!p) return;
