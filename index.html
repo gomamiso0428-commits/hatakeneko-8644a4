@@ -912,7 +912,7 @@ window.GLOSSARY = [
    完全オフライン動作。外部通信なし。データは端末内(localStorage)のみ。
    ================================================================ */
 "use strict";
-const APP_VERSION = "1.5.1 (2026-07-09版)"; // 1.5.1: カレンダーの文字入りセルで火曜以降が切れる不具合を修正(min-width:0)。1.5.0: 共有機能(第1弾)=共有設定・みんなの進捗ビュー(読み取り)。Web版のみ。1.4.0: 「中止」状態(未→済→中止)・独自の取り組み記録・期日超過件数の修正
+const APP_VERSION = "1.5.2 (2026-07-09版)"; // 1.5.2: みんなの共有をカレンダー表示化(日付タップで詳細)。1.5.1: カレンダーのセル切れ修正。1.5.0: 共有機能(第1弾)=共有設定・進捗ビュー(読み取り)Web版のみ。1.4.0: 「中止」状態・独自記録・期日超過件数の修正
 // 共有機能はWeb版(https)のみ。オフライン版(file:)は従来どおり完全オフライン・外部通信なし。
 const SHARE_ENABLED = (typeof location !== "undefined" && location.protocol === "https:");
 const SHARE_CFG_KEY = "hatakenavi-share-cfg"; // 共有窓口のURL・合言葉(この端末のみ)
@@ -1665,6 +1665,7 @@ function calMove(dir){
 }
 function calDayClick(dstr){
   if(current.view === "calendar"){ calSelected = dstr; renderCalendarView(); }
+  else if(current.view === "share"){ shareCalSelected = dstr; renderShare(); }
 }
 
 /* ---------- Q&A・用語集 ---------- */
@@ -1730,6 +1731,54 @@ function staffMap(staff){
   (staff||[]).forEach(s => { const k = String(s["職員番号"] || ""); if(k) m[k] = s["表示名（役職名）"] || s["表示名"] || ""; });
   return m;
 }
+/* シートの日付は「2026-07-15」の文字列 or ISO日時で返ることがある。yyyy-mm-dd(現地)に正規化 */
+function ymd(v){
+  if(v == null) return "";
+  const s = String(v);
+  if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  if(!isNaN(d)) return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+  return s.slice(0,10);
+}
+function shareGuessType(work){
+  const w = String(work||"");
+  if(/収穫/.test(w)) return "harvest";
+  if(/追肥|肥/.test(w)) return "fert";
+  if(/水/.test(w)) return "water";
+  if(/種|播|植|定植/.test(w)) return "plant";
+  return "care";
+}
+/* 共有レコード → カレンダー用イベント表(予定日ごと) */
+function shareEvents(recs){
+  const ev = {};
+  (recs||[]).forEach(r => {
+    const d = ymd(r[SHEET_COL.due]); if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    const st = r[SHEET_COL.state] || "";
+    const nm = r[SHEET_COL.name] || r[SHEET_COL.key] || "";
+    const label = (st==="済"?"✓":st==="中止"?"✕":"") + nm + (r[SHEET_COL.work] ? "・"+r[SHEET_COL.work] : "");
+    (ev[d] = ev[d] || []).push({type:shareGuessType(r[SHEET_COL.work]), label, rec:r, state:st});
+  });
+  return ev;
+}
+let shareCalCursor = today().slice(0,7);
+let shareCalSelected = null;
+function shareCalMove(dir){
+  const [y,m] = shareCalCursor.split("-").map(Number);
+  shareCalCursor = ds(new Date(y, m-1+dir, 1)).slice(0,7);
+  renderShare();
+}
+function shareDayDetail(dstr, events, sm){
+  const list = events[dstr] || [];
+  if(!list.length) return `<div class="card cal-detail empty">${fmtJ(dstr,true)}の予定はありません</div>`;
+  return `<div class="card cal-detail"><h3>📌 ${fmtJ(dstr,true)}の作業</h3>${list.map(e => {
+    const r = e.rec, st = e.state || "";
+    const cls = st==="済" ? "done" : st==="中止" ? "skip" : "";
+    const staff = sm[String(r[SHEET_COL.staff]||"")] || r[SHEET_COL.staff] || "";
+    return `<div class="action-row ${cls}"><span>${TYPE_ICON[e.type]||"🌿"}</span>
+      <div class="lbl"><b>${esc(r[SHEET_COL.key]||"")}</b> ${esc(r[SHEET_COL.name]||"")}(${esc(st||"未")})<br>
+        <span class="note">担当 ${esc(r[SHEET_COL.user]||"")} ・ ${esc(staff)} ・ ${esc(r[SHEET_COL.work]||"")}</span></div></div>`;
+  }).join("")}</div>`;
+}
 function renderShare(){
   const box = $("#view-share");
   if(!SHARE_ENABLED){
@@ -1761,19 +1810,14 @@ function renderShare(){
   else if(d.error){ body = `<div class="notice">⚠️ ${esc(d.error)}</div>`; }
   else if(d.res){
     const sm = staffMap(d.res.staff);
-    const recs = (d.res.records || []).slice()
-      .sort((a,b) => String(b[SHEET_COL.updated]||"").localeCompare(String(a[SHEET_COL.updated]||"")));
-    body = recs.length ? `<div class="card" style="padding-top:.5em">${recs.map(r => {
-      const st = r[SHEET_COL.state] || "";
-      const cls = st==="済" ? "done" : st==="中止" ? "skip" : "";
-      const staff = sm[String(r[SHEET_COL.staff]||"")] || r[SHEET_COL.staff] || "";
-      return `<div class="action-row ${cls}">
-        <span class="when">${esc(r[SHEET_COL.due]||"")}<br><span style="font-size:.85em">${esc(st||"未")}</span></span>
-        <span>🌿</span>
-        <div class="lbl"><b>${esc(r[SHEET_COL.key]||"")}</b> ${esc(r[SHEET_COL.name]||"")}<br>
-          <span class="note">担当 ${esc(r[SHEET_COL.user]||"")} ・ ${esc(staff)} ・ ${esc(r[SHEET_COL.work]||"")}</span></div>
-      </div>`;
-    }).join("")}</div>` : `<div class="card empty">まだ共有された記録がありません。</div>`;
+    const recs = d.res.records || [];
+    const events = shareEvents(recs);
+    body = recs.length ? `
+      <p class="lead" style="margin:.2em 0 .6em">全 ${recs.length} 件の予定・進捗です。日付をタップすると下に詳細が出ます。<br>
+      色: <span class="ev" style="padding:0 .5em">手入れ・植付</span> <span class="ev fert" style="padding:0 .5em">追肥</span> <span class="ev water" style="padding:0 .5em">水やり</span> <span class="ev harv" style="padding:0 .5em">収穫</span>(✓=済 ✕=中止)</p>
+      ${calendarHTML(shareCalCursor, events, "shareCalMove")}
+      ${shareCalSelected ? shareDayDetail(shareCalSelected, events, sm) : ""}`
+      : `<div class="card empty">まだ共有された記録がありません。</div>`;
   } else { body = `<div class="card empty">「🔄 最新を取得」を押してください。</div>`; }
   box.innerHTML = `
     <button class="back" onclick="nav('home')">← ホームへ</button>
