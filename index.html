@@ -912,7 +912,7 @@ window.GLOSSARY = [
    完全オフライン動作。外部通信なし。データは端末内(localStorage)のみ。
    ================================================================ */
 "use strict";
-const APP_VERSION = "1.6.0 (2026-07-09版)"; // 1.6.0: 共有機能(第2弾)=双方向。作物ごとに作物番号(場所)・担当者番号を設定し、未/済/中止の切替や「予定を共有に送信」でシートへ書込。共有設定に職員番号(入力者)追加。1.5.3: 共有色を事業所別。1.5.x: 共有カレンダー化・セル切れ修正・読み取り。1.4.0: 「中止」状態ほか
+const APP_VERSION = "1.6.2 (2026-07-09版)"; // 1.6.2: 「自分の全作物を送信」一括送信を追加(途中導入向け)。1.6.1: まとめ送信で高速化(要Apps Script更新)。1.6.0: 共有(第2弾)双方向。1.5.x: 共有カレンダー/事業所別色/読み取り。1.4.0: 「中止」ほか
 // 共有機能はWeb版(https)のみ。オフライン版(file:)は従来どおり完全オフライン・外部通信なし。
 const SHARE_ENABLED = (typeof location !== "undefined" && location.protocol === "https:");
 const SHARE_CFG_KEY = "hatakenavi-share-cfg"; // 共有窓口のURL・合言葉(この端末のみ)
@@ -1759,17 +1759,44 @@ function toast(msg){
   clearTimeout(t._h); t._h = setTimeout(() => { t.style.opacity = "0"; }, 2600);
 }
 /* 共有シートへ1件送信(POST)。CORSプリフライト回避のため text/plain で送る(Apps Script対策)。 */
-async function sharePost(record){
+async function sharePost(record){ return sharePayload({record}); }
+async function sharePostBatch(records){ return sharePayload({records}); } // まとめ送信(1回の通信)
+async function sharePayload(extra){
   const cfg = shareCfg();
   if(!cfg.url || !cfg.token) return {ok:false, error:"共有設定が未設定です"};
   try {
     const res = await fetch(cfg.url, {
       method:"POST",
       headers:{"Content-Type":"text/plain;charset=utf-8"},
-      body: JSON.stringify({token:cfg.token, record})
+      body: JSON.stringify(Object.assign({token:cfg.token}, extra))
     });
     return await res.json();
   } catch(e){ return {ok:false, error:"通信できませんでした"}; }
+}
+/* 大量でも安全なように150件ずつに分けて送る */
+async function sharePostBatchChunked(records, onProgress){
+  const CHUNK = 150;
+  let updated = 0, added = 0, okAll = true;
+  for(let i=0;i<records.length;i+=CHUNK){
+    const part = records.slice(i, i+CHUNK);
+    if(onProgress) onProgress(Math.min(i+part.length, records.length), records.length);
+    const r = await sharePostBatch(part);
+    if(r && r.ok){ updated += r.updated||0; added += r.added||0; } else okAll = false;
+  }
+  return {ok:okAll, updated, added};
+}
+/* 共有中(作物番号あり)の全作物の予定を、まとめて送信(途中導入の初回一括登録用) */
+async function shareAllPlants(){
+  const shared = state.plants.filter(p => p.share && p.share.key);
+  if(!shared.length){ alert("共有する作物がありません。各作物の個別ページで「この作物を共有する」→作物番号を設定してください。"); return; }
+  const records = [];
+  shared.forEach(p => {
+    const crop = cropById(p.cropId); if(!crop) return;
+    buildSchedule(crop, p.plantDate, p.area).forEach(it => records.push(shareRecordOf(p, it)));
+  });
+  if(!records.length){ toast("送信対象がありません"); return; }
+  const r = await sharePostBatchChunked(records, (n,t) => toast(`共有に送信中… (${shared.length}作物 / ${n}/${t}件)`));
+  toast(r && r.ok ? `共有に送信しました (${shared.length}作物・${(r.updated||0)+(r.added||0)}件)` : "一部の送信に失敗(もう一度お試しください)");
 }
 /* 作物pの1作業itを、シートの列名に合わせたレコードに変換 */
 function shareRecordOf(p, it){
@@ -1800,13 +1827,9 @@ async function shareAllTasks(pid){
   if(!(p.share && p.share.key)){ alert("先に「共有情報」で作物番号を設定してください。"); return; }
   const crop = cropById(p.cropId); if(!crop) return;
   const sch = buildSchedule(crop, p.plantDate, p.area);
-  let ok = 0;
-  for(let i=0;i<sch.length;i++){
-    toast(`共有に送信中… (${i+1}/${sch.length})`);
-    const r = await sharePost(shareRecordOf(p, sch[i]));
-    if(r && r.ok) ok++;
-  }
-  toast(`共有に送信しました: ${ok}/${sch.length}件`);
+  const records = sch.map(it => shareRecordOf(p, it));
+  const r = await sharePostBatchChunked(records, (n,t) => toast(`共有に送信中… (${n}/${t}件)`));
+  toast(r && r.ok ? `共有に送信しました (${(r.updated||0)+(r.added||0)}件)` : "共有への送信に失敗(あとでもう一度)");
 }
 function setPlantShare(pid){
   const p = state.plants.find(x => x.pid === pid); if(!p) return;
@@ -1969,8 +1992,10 @@ function renderShare(){
     <h2 class="page">みんなの共有 <span style="font-size:.7rem;color:#66756a;font-weight:400">全員の計画・進捗(番号表示)</span></h2>
     <div style="margin-bottom:.6em">
       <button class="btn" onclick="shareLoad()">🔄 最新を取得</button>
+      <button class="btn small" style="margin-left:.4em" onclick="shareAllPlants()">📤 自分の全作物を送信</button>
       <button class="btn ghost small" style="margin-left:.4em" onclick="shareEditCfg()">共有設定を変更</button>
     </div>
+    <div class="hint" style="font-size:.75rem;color:#66756a;margin:-.3em 0 .5em">「自分の全作物を送信」＝この端末で登録済みの共有作物(作物番号あり)を、まとめてシートへ反映します。途中導入の初回登録に便利です。</div>
     ${body}`;
   if(!d.loading && !d.res && !d.error) shareLoad(); // 初回入場時に自動取得
 }
