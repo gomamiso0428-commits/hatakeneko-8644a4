@@ -199,6 +199,9 @@ button{font-family:inherit}
 .cal .day.out{background:#F2F4EF}
 .cal .day.today{outline:2px solid var(--harvest);outline-offset:-2px}
 .cal .day.today .n{color:var(--harvest);font-weight:700}
+.cal .day.sel{box-shadow:inset 0 0 0 3px #2f6fb0;background:#EDF3FB}/* クリックで選択した日(青枠)。本日(オレンジ枠)と両立 */
+.cal .day.sel.today{background:#FBF1E4}
+.cal .day.sel .n{color:#2f6fb0;font-weight:700}
 .cal .ev{display:block;border-radius:4px;padding:0 3px;margin-top:1px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:var(--sprout-pale);color:var(--leaf-dark);line-height:1.5}
 .cal .ev.harv{background:var(--harvest-pale);color:#9A5A12}
 .cal .ev.fert{background:var(--soil-pale);color:var(--soil)}
@@ -912,7 +915,7 @@ window.GLOSSARY = [
    完全オフライン動作。外部通信なし。データは端末内(localStorage)のみ。
    ================================================================ */
 "use strict";
-const APP_VERSION = "1.6.4 (2026-07-09版)"; // 1.6.4: みんなの共有に「窓口バージョン」表示(重複修正版が動いているか一目で分かる)。1.6.3: ボタン配置調整。1.6.2: 全作物の一括送信。1.6.1: まとめ送信高速化。1.6.0: 共有(第2弾)双方向。1.5.x: 共有カレンダー等。1.4.0: 「中止」ほか
+const APP_VERSION = "1.6.5 (2026-07-09版)"; // 1.6.5: カレンダーで選択した日に青枠(本日のオレンジ枠と両立)。栽培・共有カレンダー共通。1.6.4: 窓口バージョン表示。1.6.3: ボタン配置。1.6.2: 全作物一括送信。1.6.1: まとめ送信高速化。1.6.0: 共有(第2弾)双方向。1.5.x: 共有カレンダー等。1.4.0: 「中止」ほか
 // 共有機能はWeb版(https)のみ。オフライン版(file:)は従来どおり完全オフライン・外部通信なし。
 const SHARE_ENABLED = (typeof location !== "undefined" && location.protocol === "https:");
 const SHARE_CFG_KEY = "hatakenavi-share-cfg"; // 共有窓口のURL・合言葉(この端末のみ)
@@ -1624,7 +1627,7 @@ function trialScheduleHTML(crop, date){
 }
 
 /* ---------- カレンダー(共通部品) ---------- */
-function calendarHTML(ym, events, moveFn){
+function calendarHTML(ym, events, moveFn, selDate){
   const [y,m] = ym.split("-").map(Number);
   const first = new Date(y, m-1, 1);
   const startOffset = (first.getDay()+6)%7; // 月曜=0
@@ -1646,7 +1649,7 @@ function calendarHTML(ym, events, moveFn){
       return `<span class="ev ${e.color?"":cls}"${sty}>${e.label}</span>`;
     }).join("");
     const more = evs.length > 3 ? `<span class="ev more">他${evs.length-3}件</span>` : "";
-    cells += `<div class="day ${dstr===t?"today":""}" onclick="calDayClick('${dstr}')"><span class="n">${dn}</span>${shown}${more}</div>`;
+    cells += `<div class="day ${dstr===t?"today":""} ${dstr===selDate?"sel":""}" onclick="calDayClick('${dstr}')"><span class="n">${dn}</span>${shown}${more}</div>`;
   }
   return `<div class="cal-head">
       <button class="cal-nav" onclick="${moveFn}(-1)" aria-label="前月">‹</button>
@@ -1685,7 +1688,7 @@ function renderCalendarView(){
     <p class="lead">登録した全作物の作業予定です。日付をタップすると詳細を表示します。<br>
     色: <span class="ev" style="padding:0 .5em">手入れ・植付</span> <span class="ev fert" style="padding:0 .5em">追肥</span> <span class="ev water" style="padding:0 .5em">水やり</span> <span class="ev harv" style="padding:0 .5em">収穫</span></p>
     ${activePlants().length === 0 ? `<div class="card empty">作物が未登録です。登録するとここに作業予定が自動で並びます。</div>` : ""}
-    ${calendarHTML(calCursor, events, "calMove")}
+    ${calendarHTML(calCursor, events, "calMove", calSelected)}
     ${sel}`;
 }
 function calMove(dir){
@@ -1985,7 +1988,7 @@ function renderShare(){
     body = apiNote + (recs.length ? `
       <p class="lead" style="margin:.2em 0 .4em">全 ${recs.length} 件。日付をタップすると下に詳細が出ます。<b>色は事業所別</b>(✓=済 ✕=中止)。</p>
       <div style="margin-bottom:.5em">${legend}</div>
-      ${calendarHTML(shareCalCursor, events, "shareCalMove")}
+      ${calendarHTML(shareCalCursor, events, "shareCalMove", shareCalSelected)}
       ${shareCalSelected ? shareDayDetail(shareCalSelected, events, sm) : ""}`
       : `<div class="card empty">まだ共有された記録がありません。</div>`);
   } else { body = `<div class="card empty">「🔄 最新を取得」を押してください。</div>`; }
