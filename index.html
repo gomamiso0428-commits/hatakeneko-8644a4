@@ -727,6 +727,26 @@ window.CROPS_P2 = [
   products:["gyufun","kasei","bochu"],
   yield:"1株あたり1玉(1〜1.5kg)",
   tips:"ネットさえ徹底すれば難しくない。冬キャベツは霜に当たって甘くなる。"},
+{ id:"hakusai", name:"ハクサイ(白菜)", kana:"はくさい", cat:"葉菜類", icon:"🥬",
+  start:"苗", diff:2, days:80, span:30,
+  env:{roji:"適", planter:"可", house:"可", kosetsu:"不適"},
+  plantMonths:{roji:[[8,9]]},
+  bestPlant:"8月下旬〜9月上旬(11〜12月どり)",
+  density:{qty:2.5, unit:"株"}, price:{unit:"株", yen:128},
+  soil:{ph:"6.0〜6.5", note:"最大のコツは植え時を守ること(遅れると結球しない)。アオムシ・ヨトウ・アブラムシ対策の防虫ネット必須。結球期の肥料切れも厳禁。"},
+  actions:[
+    {d:-14, label:"苦土石灰100g/㎡をまいて耕す", type:"soil"},
+    {d:-7,  label:"堆肥2kg/㎡・元肥をしっかり入れて畝立て", type:"soil"},
+    {d:0,   label:"植え付け+防虫ネット(即日・すき間なく)", type:"plant"},
+    {d:14,  label:"追肥①: 化成肥料30g/㎡+土寄せ", type:"fert", fertQty:30},
+    {d:35,  label:"追肥②: 化成肥料30g/㎡(結球始まり・肥料切れ厳禁)", type:"fert", fertQty:30},
+    {d:40,  label:"葉裏の虫チェック(以後週1回)", type:"care", repeat:7, until:75},
+    {d:75,  label:"寒くなったら外葉で頭を縛る(霜よけ・日持ち)", type:"care"},
+    {d:80,  label:"収穫(頭を押してかたく締まっていたらOK)", type:"harvest"},
+  ],
+  products:["gyufun","kasei","bochu"],
+  yield:"1株あたり1玉(1.5〜3kg)",
+  tips:"植え時さえ守れば鍋の季節に採れたてが味わえる。防虫ネットと結球期の追肥で失敗が減る。霜に当たると甘みが増す。"},
 { id:"broccoli", name:"ブロッコリー", kana:"ぶろっこりー", cat:"葉菜類", icon:"🥦",
   start:"苗", diff:1, days:80, span:40,
   env:{roji:"適", planter:"可", house:"可", kosetsu:"不適"},
@@ -915,7 +935,7 @@ window.GLOSSARY = [
    完全オフライン動作。外部通信なし。データは端末内(localStorage)のみ。
    ================================================================ */
 "use strict";
-const APP_VERSION = "1.6.5 (2026-07-09版)"; // 1.6.5: カレンダーで選択した日に青枠(本日のオレンジ枠と両立)。栽培・共有カレンダー共通。1.6.4: 窓口バージョン表示。1.6.3: ボタン配置。1.6.2: 全作物一括送信。1.6.1: まとめ送信高速化。1.6.0: 共有(第2弾)双方向。1.5.x: 共有カレンダー等。1.4.0: 「中止」ほか
+const APP_VERSION = "1.6.6 (2026-07-10版)"; // 1.6.6: 作物にハクサイ(白菜・葉菜)を追加。1.6.5: カレンダー選択日に青枠。1.6.4: 窓口バージョン表示。1.6.3: ボタン配置。1.6.2: 全作物一括送信。1.6.1: まとめ送信高速化。1.6.0: 共有(第2弾)双方向。1.5.x: 共有カレンダー等。1.4.0: 「中止」ほか
 // 共有機能はWeb版(https)のみ。オフライン版(file:)は従来どおり完全オフライン・外部通信なし。
 const SHARE_ENABLED = (typeof location !== "undefined" && location.protocol === "https:");
 const SHARE_CFG_KEY = "hatakenavi-share-cfg"; // 共有窓口のURL・合言葉(この端末のみ)
